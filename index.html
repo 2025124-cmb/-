@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>학급 출석부 & 기분 공유 (Firestore)</title>
+  <!-- Tailwind CSS CDN 로드 -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* 기본 폰트 설정 및 배경색 */
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #f7f9fb;
+    }
+    /* 버튼 선택 시 시각적 피드백 */
+    .mood-button.selected {
+      box-shadow: 0 0 0 3px #10b981; /* 에메랄드 색상 */
+      transform: scale(1.05);
+      border-color: #059669;
+    }
+    /* 차트 막대 애니메이션 */
+    .bar {
+        transition: width 0.5s ease-out;
+    }
+  </style>
+</head>
+<body>
+
+<div class="max-w-xl mx-auto p-4 md:p-6 bg-white shadow-xl rounded-xl mt-8">
+  <h1 class="text-3xl font-bold text-gray-800 mb-2">오늘의 출석 & 기분 등록 (빠른 등록)</h1>
+  <p class="text-sm text-gray-500 mb-6">자신의 이름과 오늘의 기분을 선택하고, 짧은 한마디를 남겨주세요.</p>
+
+  <!-- 입력 폼 -->
+  <form id="attendance-form" class="space-y-4">
+    <!-- 이름 입력 -->
+    <div>
+      <label for="name" class="block text-sm font-medium text-gray-700">이름</label>
+      <input type="text" id="name" required class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-2 border">
+    </div>
+
+    <!-- 기분 입력 버튼 그룹 -->
+    <div>
+      <label class="block text-sm font-medium text-gray-700 mb-2">오늘의 기분 (필수)</label>
+      <div id="mood-selection" class="flex justify-between space-x-2">
+        <!-- 기분 옵션: 값은 이모지와 함께 텍스트로 저장됨 -->
+        <button type="button" data-mood="행복함😄" class="mood-button flex-1 py-3 px-2 border border-gray-300 rounded-lg shadow-sm text-lg text-center transition duration-150 ease-in-out hover:bg-green-50 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2">행복함😄</button>
+        <button type="button" data-mood="평범함😐" class="mood-button flex-1 py-3 px-2 border border-gray-300 rounded-lg shadow-sm text-lg text-center transition duration-150 ease-in-out hover:bg-yellow-50 focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:ring-offset-2">평범함😐</button>
+        <button type="button" data-mood="슬픔😢" class="mood-button flex-1 py-3 px-2 border border-gray-300 rounded-lg shadow-sm text-lg text-center transition duration-150 ease-in-out hover:bg-blue-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2">슬픔😢</button>
+        <button type="button" data-mood="화남😡" class="mood-button flex-1 py-3 px-2 border border-gray-300 rounded-lg shadow-sm text-lg text-center transition duration-150 ease-in-out hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2">화남😡</button>
+      </div>
+      <input type="hidden" id="selected-mood" required>
+    </div>
+
+    <!-- 한마디 입력 -->
+    <div>
+      <label for="message" class="block text-sm font-medium text-gray-700">오늘의 한마디 (30자 이내)</label>
+      <input type="text" id="message" maxlength="30" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-2 border">
+      <p id="char-count" class="text-xs text-gray-500 mt-1 text-right">0 / 30자</p>
+    </div>
+
+    <!-- 제출 버튼 -->
+    <button type="submit" id="submit-button" class="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition duration-150 ease-in-out">
+      등록하기
+    </button>
+  </form>
+  
+  <!-- 상태 메시지 표시 영역 -->
+  <div id="status-message" class="mt-4 p-3 rounded-md hidden" role="alert"></div>
+
+  <!-- 실시간 통계 영역 -->
+  <div class="mt-8 pt-6 border-t border-gray-200">
+    <h2 class="text-xl font-semibold text-gray-800 mb-4">최근 기분 현황 통계 (최근 24건)</h2>
+    <div id="mood-chart" class="space-y-3 p-4 bg-gray-50 rounded-lg">
+      <!-- 차트가 여기에 렌더링됩니다 -->
+      <p class="text-center text-gray-500">데이터를 불러오는 중...</p>
+    </div>
+  </div>
+
+  <!-- 실시간 조회 영역 -->
+  <div class="mt-8 pt-6 border-t border-gray-200">
+    <div class="flex justify-between items-center mb-4">
+      <h2 class="text-xl font-semibold text-gray-800">최근 등록 현황 (최근 24건 리스트)</h2>
+      <button onclick="fetchLatestEntries()" class="text-indigo-600 hover:text-indigo-800 text-sm font-medium flex items-center">
+        <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m15.356-2H21v5m-1 8a8.001 8.001 0 01-15.356-2H3v-5"></path></svg>
+        새로고침
+      </button>
+    </div>
+    <ul id="latest-entries" class="space-y-3">
+      <li class="text-center text-gray-500 p-4 bg-gray-50 rounded-lg">데이터를 불러오는 중입니다...</li>
+    </ul>
+  </div>
+
+</div>
+
+<script type="module">
+  // Firebase Imports (Apps Script 대신 Firestore 사용)
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+  import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+  import { getFirestore, collection, addDoc, query, getDocs, Timestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+  // --- 1. 상수 정의 및 Firebase 설정 ---
+  const MAX_ENTRIES = 24; // 표시할 최대 항목 수를 24로 설정
+
+  const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+  const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+  const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+  let db = null;
+  let auth = null;
+  let isAuthReady = false; // 인증 준비 상태 플래그
+
+  // Firestore 컬렉션 경로 (모든 사용자가 볼 수 있도록 공개 경로 사용)
+  const ATTENDANCE_COLLECTION_PATH = `artifacts/${appId}/public/data/attendance`;
+
+  async function initializeFirebase() {
+      try {
+          const app = initializeApp(firebaseConfig);
+          db = getFirestore(app);
+          auth = getAuth(app);
+          
+          if (initialAuthToken) {
+              await signInWithCustomToken(auth, initialAuthToken);
+          } else {
+              await signInAnonymously(auth);
+          }
+          isAuthReady = true;
+          console.log("Firebase 및 인증 완료.");
+          
+          // 인증 완료 후 데이터 로드 시작
+          fetchLatestEntries();
+      } catch (e) {
+          console.error("Firebase 초기화 또는 인증 오류:", e);
+          isAuthReady = false;
+          latestEntriesUl.innerHTML = '<li class="text-center text-red-600 p-4 bg-red-500 text-white rounded-lg">❌ 데이터베이스 초기화 오류: 연결을 확인해주세요.</li>';
+          moodChartDiv.innerHTML = latestEntriesUl.innerHTML;
+      }
+  }
+
+  // --- 2. DOM 및 이벤트 핸들러 ---
+  const form = document.getElementById('attendance-form');
+  const moodButtons = document.querySelectorAll('.mood-button');
+  const selectedMoodInput = document.getElementById('selected-mood');
+  const messageInput = document.getElementById('message');
+  const charCount = document.getElementById('char-count');
+  const submitButton = document.getElementById('submit-button');
+  const statusMessage = document.getElementById('status-message');
+  const latestEntriesUl = document.getElementById('latest-entries');
+  const moodChartDiv = document.getElementById('mood-chart');
+  
+  let currentMood = '';
+
+  moodButtons.forEach(button => {
+    button.addEventListener('click', (e) => {
+      e.preventDefault();
+      moodButtons.forEach(btn => btn.classList.remove('selected'));
+      button.classList.add('selected');
+      currentMood = button.dataset.mood;
+      selectedMoodInput.value = currentMood;
+    });
+  });
+  
+  messageInput.addEventListener('input', () => {
+    const currentLength = messageInput.value.length;
+    charCount.textContent = `${currentLength} / 30자`;
+  });
+
+  function showStatus(message, type, hideAfterDelay = false) {
+    statusMessage.textContent = message;
+    statusMessage.classList.remove('hidden', 'bg-red-100', 'text-red-700', 'bg-green-100', 'text-green-700');
+    
+    if (type === 'success') {
+      statusMessage.classList.add('bg-green-100', 'text-green-700');
+    } else if (type === 'error') {
+      statusMessage.classList.add('bg-red-100', 'text-red-700');
+    }
+
+    if (hideAfterDelay) {
+        setTimeout(() => {
+            statusMessage.classList.add('hidden');
+        }, 3000);
+    }
+  }
+
+  /**
+   * 폼 제출 성공 핸들러
+   */
+  function handleSaveSuccess() {
+    // 5초 지연 대신 초고속으로 저장되었다는 메시지를 출력하여 빠른 피드백을 제공합니다.
+    showStatus('✅ 데이터가 Firestore에 초고속으로 저장되었습니다!', 'success', true);
+    fetchLatestEntries(); // 목록 새로고침
+    submitButton.textContent = '등록하기';
+    submitButton.disabled = false;
+  }
+
+  /**
+   * 폼 제출 오류 핸들러
+   * @param {Error} error - 오류 객체
+   */
+  function handleError(error) {
+    console.error("저장 오류:", error);
+    showStatus('❌ 저장 오류 발생: ' + (error.message || '알 수 없는 오류'), 'error', true);
+    submitButton.textContent = '등록하기';
+    submitButton.disabled = false;
+  }
+
+  /**
+   * 폼 제출 이벤트 핸들러 - Firestore로 직접 데이터 저장
+   */
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+
+    if (!isAuthReady) {
+        showStatus('⚠️ 데이터베이스 연결을 기다리는 중입니다. 잠시 후 다시 시도해주세요.', 'error', true);
+        return;
+    }
+
+    // 1. 필수 항목 및 길이 검사 (클라이언트 측 검사)
+    const name = document.getElementById('name').value.trim();
+    const message = messageInput.value.trim();
+
+    if (!name || !currentMood) {
+      showStatus('⚠️ 이름과 오늘의 기분은 반드시 선택해야 합니다.', 'error', true);
+      return;
+    }
+    
+    // ⭐ TEST LOG: 전송 직전의 기분 데이터 확인
+    console.log(`[TEST LOG] 등록할 기분 값: ${currentMood}`);
+
+    // 2. 로딩 상태 및 Optimistic Success 메시지 표시
+    submitButton.textContent = '등록 중...';
+    submitButton.disabled = true;
+    showStatus('✅ 등록 요청 전송 완료! (데이터 저장 중)', 'success', false); 
+    
+    // 3. 폼 필드 초기화 (빠른 등록을 위해)
+    form.reset();
+    moodButtons.forEach(btn => btn.classList.remove('selected'));
+    currentMood = '';
+    selectedMoodInput.value = '';
+    messageInput.value = '';
+    charCount.textContent = '0 / 30자';
+
+    // 4. 데이터 객체 생성
+    const formData = {
+      name: name,
+      mood: currentMood,
+      message: message,
+      timestamp: Timestamp.now() // Firestore 서버 타임스탬프
+    };
+
+    // 5. Firestore 서버 함수 호출 (비동기)
+    try {
+        await addDoc(collection(db, ATTENDANCE_COLLECTION_PATH), formData);
+        handleSaveSuccess();
+    } catch (error) {
+        handleError(error);
+    }
+  });
+  
+  /**
+   * 기분 통계를 계산하고 렌더링합니다.
+   * @param {Array<Object>} entries - 최근 등록 항목 리스트 (MAX_ENTRIES 개)
+   */
+  function renderChart(entries) {
+      moodChartDiv.innerHTML = '';
+      if (entries.length === 0) {
+          moodChartDiv.innerHTML = '<p class="text-center text-gray-500">통계를 표시할 데이터가 없습니다.</p>';
+          return;
+      }
+      
+      const moodCounts = {
+          '행복함😄': { count: 0, color: 'bg-green-500', label: '행복😄' },
+          '평범함😐': { count: 0, color: 'bg-yellow-500', label: '평범😐' },
+          '슬픔😢': { count: 0, color: 'bg-blue-500', label: '슬픔😢' },
+          '화남😡': { count: 0, color: 'bg-red-500', label: '화남😡' }
+      };
+      const total = entries.length;
+
+      entries.forEach(entry => {
+          // 기분 문자열에 키워드가 포함되어 있는지 확인하여 카운트를 정확하게 처리합니다.
+          // toLowerCase()를 사용하여 혹시 모를 대소문자 문제도 방지합니다.
+          const moodText = entry.mood ? entry.mood.toLowerCase() : '';
+
+          if (moodText.includes('행복함')) moodCounts['행복함😄'].count++;
+          else if (moodText.includes('평범함')) moodCounts['평범함😐'].count++;
+          else if (moodText.includes('슬픔')) moodCounts['슬픔😢'].count++;
+          else if (moodText.includes('화남')) moodCounts['화남😡'].count++;
+      });
+      
+      const chartHtml = Object.keys(moodCounts).map(key => {
+          const mood = moodCounts[key];
+          const percentage = total > 0 ? (mood.count / total) * 100 : 0;
+          
+          return `
+              <div class="flex items-center space-x-2">
+                  <span class="w-16 text-sm font-medium text-gray-700">${mood.label}</span>
+                  <div class="flex-1 bg-gray-200 rounded-full h-6 relative">
+                      <div class="bar ${mood.color} h-6 rounded-full" style="width: ${percentage}%;">
+                      </div>
+                      <span class="absolute right-2 top-0.5 text-xs font-bold text-gray-800">${mood.count}명 (${Math.round(percentage)}%)</span>
+                  </div>
+              </div>
+          `;
+      }).join('');
+
+      moodChartDiv.innerHTML = chartHtml;
+  }
+  
+  /**
+   * 최근 등록 현황을 Firestore에서 가져와 렌더링
+   * @param {Array<Object>} entries - Firestore에서 가져온 최근 등록 항목 리스트 (MAX_ENTRIES 개)
+   */
+  function renderList(entries) {
+    latestEntriesUl.innerHTML = '';
+    
+    if (entries.length === 0) {
+      latestEntriesUl.innerHTML = '<li class="text-center text-gray-500 p-4 bg-gray-50 rounded-lg">아직 등록된 데이터가 없습니다.</li>';
+    } else {
+        entries.forEach(entry => {
+          let moodColor = 'text-gray-800';
+          // 목록 색상 지정도 키워드 포함 방식으로 변경
+          const moodText = entry.mood ? entry.mood.toLowerCase() : '';
+          
+          if (moodText.includes('행복함')) moodColor = 'text-green-600';
+          else if (moodText.includes('슬픔')) moodColor = 'text-blue-600';
+          else if (moodText.includes('화남')) moodColor = 'text-red-600';
+          
+          const listItem = document.createElement('li');
+          listItem.className = 'p-4 bg-white border border-gray-200 rounded-lg shadow-sm flex flex-col space-y-1';
+          listItem.innerHTML = `
+            <div class="flex justify-between items-center text-sm text-gray-500">
+              <span class="font-semibold text-gray-700">${entry.name}</span>
+              <span>${entry.timestamp}</span>
+            </div>
+            <div class="flex items-start">
+              <span class="text-2xl mr-3 ${moodColor} font-bold">${entry.mood.split('(')[0]}</span>
+              <p class="text-gray-700 text-sm italic pt-1 flex-1 truncate">${entry.message ? entry.message : '— 남긴 한마디 없음 —'}</p>
+            </div>
+          `;
+          latestEntriesUl.appendChild(listItem);
+        });
+    }
+
+    renderChart(entries);
+  }
+  
+  /**
+   * Firestore에서 최신 등록 현황을 비동기로 가져옵니다.
+   */
+  async function fetchLatestEntries() {
+    if (!isAuthReady) {
+        // 인증 준비가 안된 경우 로딩 상태 유지
+        latestEntriesUl.innerHTML = '<li class="text-center text-indigo-600 p-4 bg-indigo-50 rounded-lg animate-pulse">데이터베이스 연결 중...</li>';
+        moodChartDiv.innerHTML = latestEntriesUl.innerHTML;
+        return;
+    }
+
+    latestEntriesUl.innerHTML = '<li class="text-center text-indigo-600 p-4 bg-indigo-50 rounded-lg animate-pulse">데이터를 새로고침하는 중입니다...</li>';
+    moodChartDiv.innerHTML = '<p class="text-center text-indigo-600 animate-pulse">차트 데이터 불러오는 중...</p>';
+    
+    try {
+        // orderBy를 피하기 위해 컬렉션 전체를 가져오고 클라이언트에서 정렬합니다.
+        const snapshot = await getDocs(collection(db, ATTENDANCE_COLLECTION_PATH));
+        let entries = [];
+        snapshot.forEach(doc => {
+            const data = doc.data();
+            // Firestore Timestamp를 JavaScript Date로 변환
+            entries.push({
+                ...data,
+                // data.timestamp가 Firestore Timestamp 객체인지 확인
+                timestamp: data.timestamp && typeof data.timestamp.toMillis === 'function' 
+                           ? data.timestamp.toMillis() 
+                           : 0 // 유효하지 않은 경우 0으로 처리 (최신순에서 밀려남)
+            });
+        });
+
+        // 클라이언트에서 타임스탬프 역순으로 정렬 후 최신 MAX_ENTRIES 개만 사용 (24개)
+        entries.sort((a, b) => b.timestamp - a.timestamp);
+        const latestEntries = entries.slice(0, MAX_ENTRIES);
+        
+        // ⭐ TEST LOG: 조회된 최종 데이터 확인
+        console.log(`[TEST LOG] 통계 및 목록에 사용될 최종 데이터 (${latestEntries.length}건):`, latestEntries);
+
+        // 시간 포맷팅
+        const formattedEntries = latestEntries.map(entry => ({
+             timestamp: new Date(entry.timestamp).toLocaleTimeString('ko-KR', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+             name: entry.name,
+             mood: entry.mood,
+             message: entry.message,
+        }));
+
+        renderList(formattedEntries);
+
+    } catch (error) {
+        console.error("데이터 조회 오류:", error);
+        const errorHtml = `<li class="text-center text-red-600 p-4 bg-red-50 rounded-lg">❌ 조회 오류: ${error.message}</li>`;
+        latestEntriesUl.innerHTML = errorHtml;
+        moodChartDiv.innerHTML = errorHtml;
+    }
+  }
+
+  // 페이지 로드 시 Firebase 초기화 및 데이터 로드 시작
+  document.addEventListener('DOMContentLoaded', initializeFirebase);
+
+</script>
+
+</body>
+</html>
